@@ -1,0 +1,27 @@
+#_*_ makefile _*_
+
+CC = gcc
+CFLAGS = -Wall $(shell pkg-config --cflags --libs gtk4)
+LDFLAGS = $(shell pkg-config --libs gtk4)
+
+TARGET = blitz
+SOURCES = main.c wpm.c
+HEADERS = headers.h
+OBJECTS = $(SOURCES:.c=.o)
+
+all: $(TARGET)
+
+$(TARGET): $(OBJECTS)
+	$(CC) $(OBJECTS) -o $(TARGET) $(LDFLAGS)
+
+%.o: %.c $(HEADERS)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+clean:
+	rm -f $(OBJECTS)
+
+rebuild: clean all
+
+.PHONY: all clean rebuild
+
+
