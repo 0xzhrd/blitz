@@ -2,29 +2,103 @@
 
 char* read_file_content(char *filename, long *size)
 {
-    FILE *file = fopen(filename, "rb");
-    if(file == NULL) 
+    const char *extension = strrchr(filename, '.');
+    
+    if(extension != NULL && (strcmp(extension, ".pdf") == 0 || strcmp(extension, ".PDF") == 0))
     {
-        return NULL;
+        return read_pdf(filename, size);
     }
-    
-    fseek(file, 0, SEEK_END);
-    long buff = ftell(file);
-    fseek(file, 0, SEEK_SET);
-    
-    char *buffer = malloc(buff + 1);
-    if(buffer == NULL)
+    else
     {
+        FILE *file = fopen(filename, "rb");
+        if(file == NULL) 
+        {
+            return NULL;
+        }
+        
+        fseek(file, 0, SEEK_END);
+        long buff = ftell(file);
+        fseek(file, 0, SEEK_SET);
+        
+        char *buffer = malloc(buff + 1);
+        if(buffer == NULL)
+        {
+            fclose(file);
+            return NULL;
+        }
+        
+        size_t bytes_read = fread(buffer, 1, buff, file);
+        buffer[bytes_read] = '\0';
         fclose(file);
+        
+        *size = bytes_read;
+        return buffer;
+    }
+}
+
+char* read_pdf(char *filename, long *size)
+{
+    GError *error = NULL;
+
+    char *absolute_path = realpath(filename, NULL);
+    if(absolute_path == NULL)
+    {
+        fprintf(stderr, "Error: File '%s' not found\n", filename);
         return NULL;
     }
-    
-    size_t bytes_read = fread(buffer, 1, buff, file);
-    buffer[bytes_read] = '\0';
-    fclose(file);
-    
-    *size = bytes_read;
-    return buffer;
+
+    char *uri = g_filename_to_uri(absolute_path, NULL, &error);
+    free(absolute_path);
+
+    if(uri == NULL)
+    {
+        if(error != NULL)
+        {
+            fprintf(stderr, "Error converting filename: %s\n", error->message);
+            g_error_free(error);
+        }
+        return NULL;
+    }
+
+    PopplerDocument *document = poppler_document_new_from_file(uri, NULL, &error);
+    g_free(uri);
+
+    if(document == NULL)
+    {
+        if(error != NULL)
+        {
+            fprintf(stderr, "Error opening PDF: %s\n", error->message);
+            g_error_free(error);
+        }
+        return NULL;
+    }
+
+    int num_pages = poppler_document_get_n_pages(document);
+    GString *all_text = g_string_new("");
+
+    for(int i = 0; i < num_pages; i++)
+    {
+        PopplerPage *page = poppler_document_get_page(document, i);
+        if(page == NULL) 
+            continue;
+
+        char *page_text = poppler_page_get_text(page);
+        if(page_text != NULL)
+        {
+            g_string_append(all_text, page_text);
+            g_string_append_c(all_text, ' ');
+            g_free(page_text);
+        }
+        g_object_unref(page);
+    }
+
+    g_object_unref(document);
+
+    *size = all_text->len;
+    char *result = g_strdup(all_text->str);
+    g_string_free(all_text, TRUE);
+
+    return result;
 }
 
 // Create markup for word with one random red letter before middle as anchor
@@ -82,7 +156,9 @@ gboolean display_next_word(gpointer user_data)
     {
         // Cleanup
         for (int i = 0; i < data->word_count; i++)
+        {
             free(data->words[i]);
+        }
         free(data->words);
         data->timer_id = 0;
         return G_SOURCE_REMOVE;
@@ -91,26 +167,14 @@ gboolean display_next_word(gpointer user_data)
     const char *word = data->words[data->current_word];
     int word_len = strlen(word);
 
-    int anchor_pos;
+    int bold_len = get_bold_length(word);
+    int anchor_pos = find_optimal_anchor(word, word_len);
+    const int TARGET_ANCHOR_X = 380;
 
-    if(word_len <= 2)
-    {
-        anchor_pos = word_len/2;
-    }
-    else
-    {
-        int middle = word_len/2;
-        int min_anchor = (middle >=3) ? (middle - 3) : 0;
-        anchor_pos = min_anchor + (rand() % (middle - min_anchor + 1));
-    }
-
-    const int TARGET_ANCHOR_X = 380;   // ← change this! (pixels from left)
-
-    // Create temporary layout to measure real character width
-    GtkTextView *textview = data->text_view;  // ← make sure you stored GtkTextView* in your struct!
+    GtkTextView *textview = data->text_view; 
     PangoLayout *layout = gtk_widget_create_pango_layout(GTK_WIDGET(textview), NULL);
 
-    // Use same font settings as display (very important!)
+    // Use same font settings as display 
     PangoFontDescription *font_desc = pango_font_description_from_string("Monospace Bold 85");
     pango_layout_set_font_description(layout, font_desc);
 
@@ -139,16 +203,17 @@ gboolean display_next_word(gpointer user_data)
     for (int i = 0; i < spaces_before_anchor; i++)
         g_string_append_c(markup, ' ');
 
-    // letters before anchor
-    for (int i = 0; i < anchor_pos; i++)
-        g_string_append_c(markup, word[i]);
-
     // the magic red anchor letter
-    g_string_append_printf(markup, "<span foreground='#FF0000'>%c</span>", word[anchor_pos]);
+    g_string_append_printf(markup, "<span foreground='#FF0000'>");
+    for(int i = 0; i < bold_len && i < word_len; i++)
+    {
+        g_string_append_c(markup, word[i]);
+    }
+    g_string_append(markup, "</span>");
 
     // remaining letters
-    if (anchor_pos + 1 < word_len)
-        g_string_append(markup, word + anchor_pos + 1);
+    if (bold_len < word_len)
+        g_string_append(markup, word + bold_len);
 
     g_string_append(markup, "</span>");
 
@@ -346,9 +411,9 @@ void activate(GtkApplication *app, gpointer user_data)
     GtkWidget *wpm_label = gtk_label_new("300 WPM");
     gtk_widget_set_size_request(wpm_label, 80, -1);
     
-    // Create WPM slider (300-900 WPM)
-    GtkWidget *wpm_slider = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 300, 900, 10);
-    gtk_range_set_value(GTK_RANGE(wpm_slider), 240);  // Default 240 WPM (250ms interval)
+    // WPM slider (300-500 WPM)
+    GtkWidget *wpm_slider = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 200, 500, 10);
+    gtk_range_set_value(GTK_RANGE(wpm_slider), 240); 
     gtk_scale_set_draw_value(GTK_SCALE(wpm_slider), FALSE);
     gtk_widget_set_size_request(wpm_slider, 300, -1);
     

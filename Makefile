@@ -1,11 +1,11 @@
 #_*_ makefile _*_
 
 CC = gcc
-CFLAGS = -Wall $(shell pkg-config --cflags --libs gtk4)
-LDFLAGS = $(shell pkg-config --libs gtk4)
+CFLAGS = -Wall $(shell pkg-config --cflags --libs gtk4 poppler-glib glib-2.0)
+LDFLAGS = $(shell pkg-config --libs gtk4 poppler-glib glib-2.0)
 
 TARGET = blitz
-SOURCES = main.c wpm.c
+SOURCES = main.c wpm.c orthographic.c
 HEADERS = headers.h
 OBJECTS = $(SOURCES:.c=.o)
 
