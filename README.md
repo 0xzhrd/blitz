@@ -1,5 +1,7 @@
 Blitz - Speed Reading tool
 
+https://github.com/user-attachments/assets/ac2c6784-2e98-4684-8212-8e33891ec57e
+
 Displays text one word at a time with an optimally positioned anchor point(highlighted in red)
 using orthographic anlysis.
 (This works by analyzing each words structure (vowels, suffixes and position) to determine the optimal anchor point)
