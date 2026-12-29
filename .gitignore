@@ -1,1 +1,4 @@
 .vscode/
+blitz
+*.o
+resources.c

@@ -1,184 +1,119 @@
 #include "headers.h"
 
-int is_suffix_position(const char *word, int pos, int len)
+// Finds the letters that give a word away at a glance. These are shown in red. The word
+// itself is centered on the screen, so letters near its middle are the easiest to see.
+// docs/word-display.md explains all of this at more length.
+//
+// The idea comes from research on where the eye should land in a word:
+//
+//  - Clark & O'Regan (1999), "Word ambiguity and the optimal viewing position in reading",
+//    https://doi.org/10.1016/s0042-6989(98)00203-x
+//    One look gives a reader the length of a word, its first and last letter, and the two
+//    letters nearest to the point the eye is on. The more words fit these, the more
+//    ambiguous the look.
+//  - Carr et al. (2024), "Readers target words where they expect to minimize uncertainty",
+//    https://doi.org/10.1016/j.jml.2024.104530
+//    Weighs the words that fit by how common they are, as a reader does (Bayes).
+//
+// Put together: look for the shortest run of neighbouring letters after which the word is
+// practically certain,
+//
+//                                     frequency(word)
+//     certainty = ----------------------------------------------------------- >= SURE
+//                  frequency(word) + frequency(all other words that also fit)
+//
+// and among equally short runs take the one closest to the middle of the word.
+
+#define SURE            0.9
+#define SHORTEST_RUN    2       // the two letters of Clark & O'Regan
+#define LONGEST_RUN     4       // more than this is no longer one glance
+#define RARE            1e-8    // frequency of a word that is not in the list
+
+double anchor_certainty(const char *letters, int length, int from, int count)
 {
-    if(pos < (len - 4)) return(0);
-
-    const char *suffix_start = word + pos;
-    int rem = len - pos;
-
-    if(rem == 4)
-    {
-        if(strncmp(suffix_start, "tion", 4) == 0 || strncmp(suffix_start, "ness", 4) == 0 || 
-            strncmp(suffix_start, "ment", 4) == 0 || strncmp(suffix_start, "less", 4) == 0)
-        {
-            return(1);     
-        }
-    }
-
-    if(rem == 3)
-    {
-        if(strncmp(suffix_start, "ing", 3) == 0 || strncmp(suffix_start, "ful", 3) == 0 || strncmp(suffix_start, "ish", 3) == 0 ||
-            strncmp(suffix_start, "ous", 3) == 0 || strncmp(suffix_start, "est", 3) == 0 || strncmp(suffix_start, "ity", 3) == 0 ||
-            strncmp(suffix_start, "ive", 3) == 0 || strncmp(suffix_start, "ion", 3) == 0)
-        {
-            return(1);     
-        }
-    }
-
-    if(rem == 2)
-    {
-        if(strncmp(suffix_start, "ed", 2) == 0 || strncmp(suffix_start, "er", 2) == 0 || 
-        strncmp(suffix_start, "ly", 2) == 0 || strncmp(suffix_start, "al", 2) == 0)
-        {
-            return(1);
-        }
-    }
-    return(0);
+    double own = MAX(lexicon_frequency(letters), RARE);
+    return own / (own + lexicon_rivals(letters, length, from, count));
 }
 
-int is_function_word(const char *word)  //articles, prepositions, conjuctions
+// letters: one word in lower case a-z
+static Anchor find_run(const char *letters, int length)
 {
-    const char *function_words[] = {
-        "the", "a", "an", "and", "or", "but", "of",
-        "for", "with", "from", "by", "as", "is", "was",
-        "are", "were", "be", "been", "have", "has", "had",
-        "do", "does", "did", "will", "would", "could", "should",
-        "can", "may", "might", "this", "that", "these", "it",
-        "to", "in", "on", "at", "am", "being", "must",
-        "shall", "him", "her", "his", "we", "us", "our",
-        "they", "them", "their", "my", "your", "i", "me",
-        "who", "what", "where", "when", "why", "how", "not",
-        "its", "he", "she", "no", "yes", "so", "if", NULL
-    };
+    if(length <= 2) return (Anchor){0, length};
+    if(length == 3) return (Anchor){0, 2};
+    if(length == 4) return (Anchor){1, 2};      // with the two ends that is the whole word
 
-    for(int i = 0; function_words[i] != NULL; i++)
+    double middle = (length - 1) / 2.0;
+    Anchor best = {0, 0};
+    double best_certainty = -1;
+
+    for(int count = SHORTEST_RUN; count <= LONGEST_RUN; count++)
     {
-        if(strcasecmp(word, function_words[i]) == 0)   return(1);
+        Anchor sure = {0, 0};
+        double sure_distance = G_MAXDOUBLE;
+
+        // the first and the last letter are seen anyway, so the run lies between them
+        for(int from = 1; from + count <= length - 1; from++)
+        {
+            double certainty = anchor_certainty(letters, length, from, count);
+            double distance = fabs(from + (count - 1) / 2.0 - middle);
+
+            if(certainty >= SURE && distance < sure_distance)
+            {
+                sure = (Anchor){from, count};
+                sure_distance = distance;
+            }
+            if(certainty > best_certainty + 0.02)   // a longer run must earn its place
+            {
+                best = (Anchor){from, count};
+                best_certainty = certainty;
+            }
+        }
+        if(sure.count > 0) return sure;
     }
-    return(0);
+    return best;    // no run is certain: take the one that tells the most
 }
 
-int get_orthographic_score(const char *word, int pos, int len)
+// The run is counted in characters of the word as it is shown. Capitals and accents are
+// ignored, and of "(state-of-the-art)" or "company's" only the longest part is looked at.
+Anchor find_anchor(const char *word)
 {
-    char c = tolower(word[pos]);
-    int score = 0;
-
-    int is_vowel = (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u');
-
-    if(!is_vowel)
+    int total = (int)g_utf8_strlen(word, -1);
+    char *letters = g_malloc0(total + 1);
+    int i = 0;
+    for(const char *p = word; *p != '\0'; p = g_utf8_next_char(p), i++)
     {
-        score += 5;
+        gunichar base = g_utf8_get_char(p);
+        g_unichar_fully_decompose(base, FALSE, &base, 1);       // é -> e
+        base = g_unichar_tolower(base);
+        letters[i] = (base >= 'a' && base <= 'z') ? (char)base : ' ';
+    }
+
+    int start = 0, length = 0;
+    for(int from = 0; from < total; )
+    {
+        int to = from;
+        while(to < total && letters[to] != ' ') to++;
+        if(to - from > length)
+        {
+            start = from;
+            length = to - from;
+        }
+        from = to + 1;
+    }
+
+    Anchor anchor;
+    if(length > 0)
+    {
+        letters[start + length] = '\0';
+        anchor = find_run(letters + start, length);
+        anchor.start += start;
     }
     else
     {
-        score += 2;
+        // a number, a dash, or another script: the two characters in the middle
+        anchor.count = MIN(2, total);
+        anchor.start = (total - anchor.count) / 2;
     }
-
-    float optimal_ratio = 0.4;
-    int optimal_pos = (int)(len * optimal_ratio);
-    int distance_from_optimal = abs(pos - optimal_pos);
-
-    if(distance_from_optimal == 0)
-    {
-        score += 10;
-    }
-    else if(distance_from_optimal == 1)
-    {
-        score += 7;
-    }
-    else if(distance_from_optimal == 2)
-    {
-        score += 4;
-    }
-    else
-    {
-        int bonus = 3 - distance_from_optimal;
-        if(bonus > 0) score += bonus;
-    }
-
-    if(is_suffix_position(word, pos, len))
-    {
-        score -= 8;
-    }
-
-    if(pos > 0 && pos < (len - 1))
-    {
-        char prev = tolower(word[pos - 1]); 
-        char next = tolower(word[pos + 1]);
-
-        int prev_is_vowel = (prev == 'a' || prev == 'e' || prev == 'i' || prev == 'o' || prev == 'u');
-        int next_is_vowel = (next == 'a' || next == 'e' || next == 'i' || next == 'o' || next == 'u');
-
-        if(!is_vowel && !prev_is_vowel && !next_is_vowel)
-        {
-            score += 4;
-        }
-        else if(is_vowel && !prev_is_vowel && !next_is_vowel)
-        {
-            score += 2;
-        }
-    }
-
-    if(c == 'q' || c == 'x' || c == 'z' || c == 'j')
-    {
-        score += 6;
-    }
-    else if(c == 'k' || c == 'v' || c == 'w' || c == 'y')
-    {
-        score += 3;
-    }
-
-    if(pos == 0 && len > 3)
-    {
-        score -= 2;
-    }
-
-    return(score);
-}
-
-int find_optimal_anchor(const char *word, int word_len)
-{
-    if(word_len <= 2)
-    {
-        return(1);
-    }
-
-    if(is_function_word(word))
-    {
-        return (word_len <= 3) ? 1 : 2;
-    }
-
-    int search_end = (int)(word_len * 0.6);
-    if(search_end < 2) search_end = 2;
-    if(search_end >= word_len) search_end = word_len - 1;
-
-    int best_pos = 1;
-    int best_score = -1;
-
-    for(int i = 0; i <= search_end; i++)
-    {
-        int score = get_orthographic_score(word, i, word_len);
-
-        if(score > best_score)
-        {
-            best_score = score;
-            best_pos = i;
-        }
-    }
-
-    if(best_pos >= word_len - 1 && word_len > 2)
-    {
-        best_pos = word_len - 2;
-    }
-
-    return(best_pos);
-}
-
-int get_bold_length(const char *word)
-{
-    int len = strlen(word);
-    int anchor = find_optimal_anchor(word, len);
-
-    return(anchor + 1);
+    g_free(letters);
+    return anchor;
 }
