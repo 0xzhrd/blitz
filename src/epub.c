@@ -1,4 +1,5 @@
-#include "headers.h"
+#include <string.h>
+#include "document.h"
 
 // An EPUB is a zip file with web pages in it. Three steps: read the zip, find the pages
 // in reading order (container.xml -> the .opf file -> its "spine"), take the text and the

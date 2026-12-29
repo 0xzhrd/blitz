@@ -1,4 +1,3 @@
 .vscode/
-blitz
-*.o
-resources.c
+/blitz
+/build/

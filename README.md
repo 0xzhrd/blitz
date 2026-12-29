@@ -7,8 +7,10 @@ are red. If the text has images, they are shown next to it.
 
 - Opens .txt, .md, .pdf and .epub files (EPUBs with copy protection cannot be opened)
 - Adjustable speed: control reading speed from 200wpm to 500wpm
-- Images: if the document has images, the window splits. When the text reaches an image it stops, so there is time to
+- Images: if the document has images, the window splits. When an image comes up the text stops, so there is time to
   look. Space goes on, and the image stays until the next one comes up.
+  - A figure with a number comes up where the text first mentions it ("see Fig. 3"), and once more, without stopping,
+    at its caption. So figures do not always come in the order of their numbers.
   - PDF: figures with a "Figure 1" / "Fig. 1" caption below them (drawn or bitmap), and bitmaps without a caption
   - .txt and .md: `![description](picture.png)`, with the path relative to the document
 - Words with punctuation stay twice as long and long words a bit longer. The other words are a little faster in return,
@@ -61,6 +63,24 @@ Windows:
   - Follow the Linux(Debian) instructions within your WSL environment
   - ./blitz [filename]
 
+## The code
+
+| | |
+|---|---|
+| `src/main.c` | start of the program |
+| `src/window.c` | the window: word, controls, keys, timing |
+| `src/image_pane.c` | the half of the window with the images |
+| `src/document.c` | the document: joins words, finds sentences, reading times |
+| `src/text.c`, `src/pdf.c`, `src/epub.c` | read one kind of file each |
+| `src/mentions.c` | decides at which word an image comes up |
+| `src/orthographic.c`, `src/lexicon.c` | choose the red letters, look words up in the word list |
+| `data/` | the word list, which is built into the program |
+| `docs/` | how a word is shown, and why |
+| `examples/` | a text to try: `./blitz examples/matrix.txt` |
+| `tests/` | `make test` checks everything but the window |
+
+What the compiler makes goes to `build/`, only the program itself is put next to the Makefile. `make clean` removes both.
+
 ## License
 
 Copyright (C) 2026 0xzhrd
@@ -69,6 +89,6 @@ Blitz is free software: you can redistribute it and/or modify it under the terms
 version 3, as published by the Free Software Foundation. It comes without any warranty. The full text is in
 [LICENSE](LICENSE).
 
-The word list `lexicon.txt` has its own license, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). It is
+The word list `data/lexicon.txt` has its own license, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). It is
 made from [wordfreq](https://github.com/rspeer/wordfreq) by Robyn Speer, which contains SUBTLEX data by Marc Brysbaert,
 Boris New, Emmanuel Keuleers and others.

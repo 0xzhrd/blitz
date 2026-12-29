@@ -15,7 +15,7 @@ The red letters do not move the word. Since their choice prefers the middle of t
 middle of the screen, but not at one fixed spot. In the four test texts below, 86 to 89% of the words have their red
 letters within half a letter of the middle, and 94 to 95% within one letter.
 
-In the code: `draw_word()` in `wpm.c`.
+In the code: `draw_word()` in `src/window.c`.
 
 ## Which letters are red: the ones that give the word away
 
@@ -72,7 +72,7 @@ Other cases:
 | numbers, dashes, other scripts | the two characters in the middle |
 | words that are not in the list, other languages | the same search; often nothing else fits, which leaves the middle |
 
-In the code: `orthographic.c` for the choice, `lexicon.c` for the words that fit. The word list has the 50,000 most
+In the code: `src/orthographic.c` for the choice, `src/lexicon.c` for the words that fit. The word list has the 50,000 most
 common English words. A search takes about 0.02 ms.
 
 ## How long
@@ -87,7 +87,7 @@ A word stays for its share of the speed on the slider:
 These times are then scaled so that the average over the whole document is exactly the speed on the slider. An
 abbreviation such as `Fig.` or `e.g.` does not count as the end of a sentence.
 
-In the code: `word_weight()` and `document_word_time()` in `document.c`.
+In the code: `word_weight()` and `document_word_time()` in `src/document.c`.
 
 ## How well the letters are chosen
 
@@ -97,7 +97,7 @@ vowels and word endings.
 
 | Text | Words | Now: 2.0 red letters on average | First version: 3.5 to 3.6 |
 |---|---|---|---|
-| `matrix.txt` | 299 | 100.0% | 77.9% |
+| `examples/matrix.txt` | 299 | 100.0% | 77.9% |
 | Gal et al. 2009, TraceMonkey (PLDI) | 5,423 | 99.7% | 66.7% |
 | Vaswani et al. 2017, arXiv 1706.03762 | 2,344 | 99.4% | 76.2% |
 | Girshick et al. 2014, arXiv 1311.2524 | 4,773 | 100.0% | 78.1% |
@@ -112,11 +112,11 @@ What this does not show:
 
 | Setting | File | Value |
 |---|---|---|
-| `SURE` | `orthographic.c` | 0.9, the certainty that ends the search |
-| `SHORTEST_RUN`, `LONGEST_RUN` | `orthographic.c` | 2 and 4 red letters |
-| `MAX_FONT_PX`, `WORD_COLUMNS` | `wpm.c` | 113 pixels at most, 11.5 letters to a line |
-| `SIDE_MARGIN_PX` | `wpm.c` | 12 pixels |
-| `PUNCTUATION_TIME`, `LONG_WORD`, `EXTRA_LETTER_TIME`, `MAX_LENGTH_TIME` | `document.c` | 2.0, 8, 0.06, 1.5 |
+| `SURE` | `src/orthographic.c` | 0.9, the certainty that ends the search |
+| `SHORTEST_RUN`, `LONGEST_RUN` | `src/orthographic.c` | 2 and 4 red letters |
+| `MAX_FONT_PX`, `WORD_COLUMNS` | `src/window.c` | 113 pixels at most, 11.5 letters to a line |
+| `SIDE_MARGIN_PX` | `src/window.c` | 12 pixels |
+| `PUNCTUATION_TIME`, `LONG_WORD`, `EXTRA_LETTER_TIME`, `MAX_LENGTH_TIME` | `src/document.c` | 2.0, 8, 0.06, 1.5 |
 
 ## Sources
 

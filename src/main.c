@@ -1,4 +1,5 @@
-#include "headers.h"
+#include <stdio.h>
+#include "window.h"
 
 int main(int argc, char *argv[])
 {

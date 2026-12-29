@@ -1,4 +1,8 @@
-#include "headers.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include "document.h"
+#include "orthographic.h"
 
 #define PUNCTUATION_TIME    2.0  // Castelhano & Muter 2001 showed such words twice as long
 #define LONG_WORD           8    // longer words get extra time ...
@@ -24,6 +28,7 @@ Document* document_new(void)
     g_array_set_clear_func(doc->words, clear_word);
     doc->images = g_array_new(FALSE, TRUE, sizeof(DocImage));
     g_array_set_clear_func(doc->images, clear_image);
+    doc->cues = g_array_new(FALSE, TRUE, sizeof(Cue));
     g_mutex_init(&doc->lock);
     return doc;
 }
@@ -33,6 +38,7 @@ void document_free(Document *doc)
     if(doc == NULL) return;
     g_array_unref(doc->words);
     g_array_unref(doc->images);
+    g_array_unref(doc->cues);
     g_free(doc->time);
     g_clear_object(&doc->pdf);
     zip_close(doc->zip);
@@ -56,17 +62,28 @@ const char* document_word(Document *doc, int index)
     return g_array_index(doc->words, Word, index).text;
 }
 
-// The image that belongs on screen at this word: the last one that starts at or
-// before it. -1 if no image has come up yet.
+// The image that belongs on screen at this word, -1 if none has come up yet
 int document_image_at(Document *doc, int word_index)
 {
-    int found = -1;
-    for(guint i = 0; i < doc->images->len; i++)
+    int image = -1;
+    for(guint i = 0; i < doc->cues->len; i++)
     {
-        if(g_array_index(doc->images, DocImage, i).word_index > word_index) break;
-        found = i;
+        Cue *cue = &g_array_index(doc->cues, Cue, i);
+        if(cue->word_index > word_index) break;
+        image = cue->image;
     }
-    return found;
+    return image;
+}
+
+// The image that comes up next, -1 if there is none
+int document_image_after(Document *doc, int word_index)
+{
+    for(guint i = 0; i < doc->cues->len; i++)
+    {
+        Cue *cue = &g_array_index(doc->cues, Cue, i);
+        if(cue->word_index > word_index) return cue->image;
+    }
+    return -1;
 }
 
 /* ---------- Words broken at the end of a line ---------- */
@@ -219,26 +236,6 @@ static void remove_skipped_words(Document *doc)
     doc->words = kept;
 }
 
-// Every image needs a word of its own, or it would be replaced before anyone sees it
-static void separate_images(Document *doc)
-{
-    int n = doc->images->len;
-    int last = -1;
-    for(int i = 0; i < n; i++)
-    {
-        DocImage *image = &g_array_index(doc->images, DocImage, i);
-        image->word_index = MAX(image->word_index, last + 1);
-        last = image->word_index;
-    }
-    int limit = (int)doc->words->len - 1;       // images behind the last word: move them up
-    for(int i = n - 1; i >= 0; i--, limit--)
-    {
-        DocImage *image = &g_array_index(doc->images, DocImage, i);
-        if(image->word_index <= limit) break;
-        image->word_index = MAX(0, limit);
-    }
-}
-
 /* ---------- Sentences and time ---------- */
 
 // The last character that is not a closing quote or bracket
@@ -348,92 +345,7 @@ double document_time_left(Document *doc, int word_index)
     return (doc->time[doc->words->len] - doc->time[word_index]) / average;
 }
 
-/* ---------- Text files, with markdown images: ![description](picture.png) ---------- */
-
-// If p starts an image reference, returns its file name and moves *next behind it
-static char* parse_image_reference(const char *p, const char **next)
-{
-    if(!g_str_has_prefix(p, "![")) return NULL;
-
-    const char *open = strstr(p, "](");
-    const char *line_end = strchr(p, '\n');
-    if(open == NULL || (line_end != NULL && line_end < open)) return NULL;
-
-    const char *close = strchr(open, ')');
-    if(close == NULL || (line_end != NULL && line_end < close)) return NULL;
-
-    char *target = g_strndup(open + 2, close - open - 2);
-    char *title = strstr(target, " \"");        // ![description](file "title")
-    if(title != NULL) *title = '\0';
-
-    *next = close + 1;
-    return g_strstrip(target);
-}
-
-static Document* load_text(const char *filename, GError **error)
-{
-    char *text = NULL;
-    gsize size = 0;
-    if(!g_file_get_contents(filename, &text, &size, error)) return NULL;
-
-    if(!g_utf8_validate(text, size, NULL))
-    {
-        // not UTF-8: old Windows text files are the usual case
-        char *converted = g_convert_with_fallback(text, size, "UTF-8", "WINDOWS-1252", "?", NULL, NULL, error);
-        g_free(text);
-        if(converted == NULL) return NULL;
-        text = converted;
-    }
-
-    Document *doc = document_new();
-    char *folder = g_path_get_dirname(filename);
-    const char *p = g_str_has_prefix(text, "\xEF\xBB\xBF") ? text + 3 : text;   // skip a BOM
-    int newlines = 0;
-
-    while(*p != '\0')
-    {
-        if(g_unichar_isspace(g_utf8_get_char(p)))
-        {
-            if(*p == '\n' && doc->words->len > 0)
-            {
-                Word *word = &g_array_index(doc->words, Word, doc->words->len - 1);
-                word->flags |= (++newlines >= 2) ? WORD_PARAGRAPH_END : WORD_LINE_END;
-            }
-            p = g_utf8_next_char(p);
-            continue;
-        }
-        newlines = 0;
-
-        const char *next = NULL;
-        char *target = parse_image_reference(p, &next);
-        if(target != NULL)
-        {
-            char *path = g_path_is_absolute(target) ? g_strdup(target) : g_build_filename(folder, target, NULL);
-            if(g_file_test(path, G_FILE_TEST_IS_REGULAR))
-            {
-                DocImage image = {doc->words->len, -1, {0, 0, 0, 0}, path};
-                g_array_append_val(doc->images, image);
-            }
-            else
-            {
-                fprintf(stderr, "Skipping image '%s': file not found\n", target);
-                g_free(path);
-            }
-            g_free(target);
-            p = next;
-            continue;
-        }
-
-        const char *start = p;
-        while(*p != '\0' && !g_unichar_isspace(g_utf8_get_char(p)) && (p == start || !g_str_has_prefix(p, "![")))
-            p = g_utf8_next_char(p);
-        document_add_word(doc, start, p - start, 0);
-    }
-
-    g_free(folder);
-    g_free(text);
-    return doc;
-}
+/* ---------- Loading ---------- */
 
 // Runs in a thread of its own, so nothing in here may touch the window
 Document* document_load(const char *filename, Progress *progress, GError **error)
@@ -460,7 +372,7 @@ Document* document_load(const char *filename, Progress *progress, GError **error
         document_free(doc);
         return NULL;
     }
-    separate_images(doc);
+    document_set_cues(doc);
     set_times(doc);
     return doc;
 }

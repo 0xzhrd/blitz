@@ -1,4 +1,6 @@
-#include "headers.h"
+#include <math.h>
+#include <string.h>
+#include "document.h"
 
 // Finds out where the words and the images of a PDF are, and which word each image
 // belongs to. All positions are in points from the top left corner of the page.
@@ -501,6 +503,17 @@ static gboolean is_only_text(cairo_surface_t *paper, GArray *lines, const Popple
     return text >= 0.85 * ink;
 }
 
+static void mark_caption(Document *doc, GArray *lines, const PopplerRectangle *box)
+{
+    for(guint i = 0; i < lines->len; i++)
+    {
+        Line *line = &g_array_index(lines, Line, i);
+        if(line->box.x1 < box->x1 || line->box.x2 > box->x2 || line->box.y1 < box->y1 || line->box.y2 > box->y2) continue;
+        for(int k = 0; k < line->count; k++)
+            g_array_index(doc->words, Word, line->first + k).flags |= WORD_CAPTION;
+    }
+}
+
 static void find_figures(Document *doc, int page_no, GArray *lines, const TextStyle *style, GArray *figures)
 {
     PopplerPage *page = NULL;
@@ -527,6 +540,7 @@ static void find_figures(Document *doc, int page_no, GArray *lines, const TextSt
         cut_header(paper, lines, style, &figure.area, page_no == 0 ? 0.35 * height : 0.13 * height);
         if(!trim_to_ink(paper, &figure.area) || is_too_small(&figure.area)) continue;
         if(is_only_text(paper, lines, &figure.area)) continue;
+        mark_caption(doc, lines, &box);
 
         g_array_append_val(figures, figure);
     }

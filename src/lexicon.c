@@ -1,6 +1,10 @@
-#include "headers.h"
+#include <gio/gio.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include "orthographic.h"
 
-// The English word list in lexicon.txt, which is built into the program. It answers one
+// The English word list in data/lexicon.txt, which is built into the program. It answers one
 // question: if a reader has seen only some letters of a word, which other words could it be?
 
 #define MAX_LENGTH 24

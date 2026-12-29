@@ -1,4 +1,6 @@
-#include "headers.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include "image_pane.h"
 
 // The half of the window that shows the images. An image of a complicated page can take a
 // second to draw. That happens in another thread, and the next image is prepared while the
@@ -9,7 +11,8 @@ struct ImagePane {
     gboolean closed;        // the window is gone, only a drawing thread still needs this
     int count;
     int followed;           // image the reading position asks for
-    int stopped_at;         // the last image that has stopped the text
+    int next;               // image that comes up after that one
+    gboolean *seen;         // images that have stopped the text already
     int shown;              // image in the pane (differs from followed after using the arrows)
     gboolean waiting;       // the text has stopped for the image
     GdkTexture **textures;  // NULL unless drawn and still near the current image
@@ -26,6 +29,7 @@ static void clear_pane(gpointer item)
     ImagePane *pane = item;
     for(int i = 0; i < pane->count; i++) g_clear_object(&pane->textures[i]);
     g_free(pane->textures);
+    g_free(pane->seen);
     g_free(pane->busy);
     g_free(pane->failed);
     document_free(pane->doc);
@@ -40,13 +44,19 @@ static void release_pane(gpointer pane)
 
 static void update(ImagePane *pane);
 
+// Is the image on screen, or does it come next, by text or by arrow?
+static gboolean is_near(ImagePane *pane, int index)
+{
+    return abs(index - g_atomic_int_get(&pane->shown)) <= 1 || index == g_atomic_int_get(&pane->next);
+}
+
 static void draw_in_thread(GTask *task, gpointer source, gpointer task_data, GCancellable *cancellable)
 {
     ImagePane *pane = task_data;
     int index = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(task), "index"));
 
     // dragging the progress bar runs past many images: leave out those already passed
-    if(abs(index - g_atomic_int_get(&pane->shown)) > 1)
+    if(!is_near(pane, index))
         g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_CANCELLED, "not needed any more");
     else
         g_task_return_pointer(task, document_render_image(pane->doc, index), g_object_unref);
@@ -96,7 +106,7 @@ static void update(ImagePane *pane)
     {
         // keep the neighbours, drop the rest: a drawn image takes up to 10 MB
         for(int i = 0; i < pane->count; i++)
-            if(abs(i - index) > 1) g_clear_object(&pane->textures[i]);
+            if(!is_near(pane, i)) g_clear_object(&pane->textures[i]);
         gtk_picture_set_paintable(GTK_PICTURE(pane->picture), GDK_PAINTABLE(pane->textures[index]));
 
         int page = g_array_index(pane->doc->images, DocImage, index).page;
@@ -111,9 +121,9 @@ static void update(ImagePane *pane)
     gtk_widget_set_sensitive(pane->prev_button, index > 0);
     gtk_widget_set_sensitive(pane->next_button, index < pane->count - 1);
 
-    // the image that is needed now comes first, then the one after it
+    // the image that is needed now comes first, then the one that comes up next
     if(index >= 0 && pane->textures[index] == NULL && !pane->failed[index]) draw(pane, index);
-    else draw(pane, index + 1);
+    else draw(pane, pane->next);
 }
 
 static void show_image(ImagePane *pane, int index)
@@ -122,16 +132,23 @@ static void show_image(ImagePane *pane, int index)
     update(pane);
 }
 
+static void follow(ImagePane *pane, int word_index)
+{
+    pane->followed = document_image_at(pane->doc, word_index);
+    g_atomic_int_set(&pane->next, document_image_after(pane->doc, word_index));
+}
+
 // Called for every word. TRUE if the text has reached an image that has not been shown
 // yet, and should stop. An image picked with the arrows stays until then.
 gboolean image_pane_follow(ImagePane *pane, int word_index)
 {
-    int index = document_image_at(pane->doc, word_index);
-    if(index == pane->followed) return FALSE;
+    int before = pane->followed;
+    follow(pane, word_index);
+    int index = pane->followed;
+    if(index < 0 || index == before) return FALSE;
 
-    pane->followed = index;
-    gboolean is_new = index > pane->stopped_at;
-    if(is_new) pane->stopped_at = index;
+    gboolean is_new = !pane->seen[index];
+    pane->seen[index] = TRUE;
     pane->waiting = is_new;
     show_image(pane, index);
     return is_new;
@@ -141,17 +158,18 @@ gboolean image_pane_follow(ImagePane *pane, int word_index)
 // not stop the text again, the ones ahead do.
 void image_pane_jump(ImagePane *pane, int word_index)
 {
-    int index = document_image_at(pane->doc, word_index);
-    pane->followed = index;
-    pane->stopped_at = MAX(pane->stopped_at, index);
+    follow(pane, word_index);
+    GArray *cues = pane->doc->cues;
+    for(guint i = 0; i < cues->len && g_array_index(cues, Cue, i).word_index <= word_index; i++)
+        pane->seen[g_array_index(cues, Cue, i).image] = TRUE;
     pane->waiting = FALSE;
-    show_image(pane, index);
+    show_image(pane, pane->followed);
 }
 
 // The text starts over: every image is new again
 void image_pane_restart(ImagePane *pane)
 {
-    pane->stopped_at = -1;
+    for(int i = 0; i < pane->count; i++) pane->seen[i] = FALSE;
 }
 
 void image_pane_set_waiting(ImagePane *pane, gboolean waiting)
@@ -188,7 +206,9 @@ ImagePane* image_pane_new(Document *doc, GtkWidget **widget)
     ImagePane *pane = g_atomic_rc_box_new0(ImagePane);
     pane->doc = doc;
     pane->count = doc->images->len;
-    pane->followed = pane->stopped_at = pane->shown = -1;
+    pane->shown = -1;
+    follow(pane, -1);
+    pane->seen = g_new0(gboolean, pane->count);
     pane->textures = g_new0(GdkTexture *, pane->count);
     pane->busy = g_new0(gboolean, pane->count);
     pane->failed = g_new0(gboolean, pane->count);

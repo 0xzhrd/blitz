@@ -1,4 +1,5 @@
-#include "headers.h"
+#include <math.h>
+#include "orthographic.h"
 
 // Finds the letters that give a word away at a glance. These are shown in red. The word
 // itself is centered on the screen, so letters near its middle are the easiest to see.

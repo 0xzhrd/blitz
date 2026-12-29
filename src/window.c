@@ -1,9 +1,29 @@
-#include "headers.h"
+#include <math.h>
+#include <stdio.h>
+#include "document.h"
+#include "image_pane.h"
+#include "orthographic.h"
+#include "window.h"
 
+#define DEFAULT_WPM      240
 #define MAX_FONT_PX      113.0  // 85pt
 #define WORD_COLUMNS      11.5  // letters that fit in the word area at normal size
 #define SIDE_MARGIN_PX    12.0
 #define REWIND_WORDS       3    // this early in a sentence, going back means the one before
+
+typedef struct {
+    Document *doc;
+    int current_word;       // word on screen, -1 before the first one
+    guint timer_id;         // 0 whenever the text is not advancing
+    int wpm;
+    GtkWidget *play_button;
+    GtkWidget *word_area;
+    GtkWidget *progress;    // the bar that shows and sets the position
+    GtkWidget *progress_label;
+    ImagePane *images;      // NULL if the document has no images
+} WordDisplayData;
+
+static gboolean display_next_word(gpointer user_data);
 
 /* ---------- The word ---------- */
 
@@ -91,7 +111,7 @@ static void show_progress(WordDisplayData *data)
 }
 
 // Timer callback function
-gboolean display_next_word(gpointer user_data)
+static gboolean display_next_word(gpointer user_data)
 {
     WordDisplayData *data = (WordDisplayData *)user_data;
     data->timer_id = 0;     // this timer is used up, every word starts its own
@@ -154,7 +174,7 @@ static void toggle_play(WordDisplayData *data)
 }
 
 // Pause/Play button callback
-void on_play_pause_clicked(GtkButton *button, gpointer user_data)
+static void on_play_pause_clicked(GtkButton *button, gpointer user_data)
 {
     toggle_play((WordDisplayData *)user_data);
 }
@@ -190,7 +210,7 @@ static gboolean on_progress_moved(GtkRange *range, GtkScrollType scroll, double 
     return TRUE;
 }
 
-void on_wpm_label_update(GtkRange *range, gpointer user_data)
+static void on_wpm_label_update(GtkRange *range, gpointer user_data)
 {
     GtkLabel *label = GTK_LABEL(user_data);
     int wpm = (int)gtk_range_get_value(range);
@@ -200,7 +220,7 @@ void on_wpm_label_update(GtkRange *range, gpointer user_data)
 }
 
 // Counts from the next word on, the timer of the current one keeps running
-void on_wpm_changed(GtkRange *range, gpointer user_data)
+static void on_wpm_changed(GtkRange *range, gpointer user_data)
 {
     WordDisplayData *data = (WordDisplayData*)user_data;
     data->wpm = (int)gtk_range_get_value(range);
